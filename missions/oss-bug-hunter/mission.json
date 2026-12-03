@@ -1,0 +1,24 @@
+{
+  "id": "oss-bug-hunter",
+  "title": "Open-Source Systems & Inference Bug Hunter",
+  "scope": "mission/oss-bug-hunter",
+  "kind": "oss_pr",
+  "evaluator": "evaluators/check_candidate.py",
+  "owner_exclusive_hours": 72,
+  "requires_human_pr_review": true,
+  "default_targets": [
+    "sgl-project/sglang",
+    "vllm-project/vllm"
+  ],
+  "default_budget": {
+    "subscription_min_remaining_pct": 10.0,
+    "daily_max_tokens": 500000,
+    "daily_max_usd": 10.0,
+    "run_max_tokens": 120000,
+    "run_max_usd": 3.0,
+    "outer_max_started_trials": 3,
+    "outer_max_consecutive_abnormal": 2,
+    "inner_max_fix_attempts": 3,
+    "stall_max_rounds_without_new_signal": 2
+  }
+}

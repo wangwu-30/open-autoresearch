@@ -1,0 +1,21 @@
+{
+  "human:wangwu-30": {
+    "github": "wangwu-30",
+    "path": "facts/human/maintainers/",
+    "via": "pull request into main, approved by CODEOWNERS",
+    "kinds": ["decision", "observation", "definition"],
+    "scopes": ["*"]
+  },
+  "contributor:wangwu-30": {
+    "github": "wangwu-30",
+    "stream": "streams/wangwu-30",
+    "path": "facts/contributors/wangwu-30/",
+    "kinds": ["observation"],
+    "scopes": ["*"]
+  },
+  "system:views": {
+    "path": "facts/system/views/",
+    "kinds": ["observation"],
+    "scopes": ["infra"]
+  }
+}

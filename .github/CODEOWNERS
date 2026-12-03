@@ -1,0 +1,7 @@
+# Maintainer governance over control plane, definitions, and frozen evaluators
+* @wangwu-30
+/core/ @wangwu-30
+/definitions/ @wangwu-30
+/missions/*/evaluators/ @wangwu-30
+/scripts/ @wangwu-30
+/.github/ @wangwu-30

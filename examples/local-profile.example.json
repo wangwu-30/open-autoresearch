@@ -1,0 +1,33 @@
+{
+  "github_handle": "your-github-handle",
+  "adapter": "codex",
+  "vendor": "openai",
+  "resolved_model": "gpt-6-astra",
+  "roles": {
+    "explore": {
+      "adapter": "codex",
+      "vendor": "openai",
+      "resolved_model": "gpt-6-astra"
+    },
+    "verify": {
+      "adapter": "claude",
+      "vendor": "anthropic",
+      "resolved_model": "claude-sonnet-4-6"
+    }
+  },
+  "budget": {
+    "subscription_min_remaining_pct": 15.0,
+    "daily_max_tokens": 500000,
+    "daily_max_usd": 10.0,
+    "run_max_tokens": 120000,
+    "run_max_usd": 3.0,
+    "outer_max_started_trials": 5,
+    "outer_max_consecutive_abnormal": 2,
+    "inner_max_fix_attempts": 3,
+    "stall_max_rounds_without_new_signal": 2
+  },
+  "missions": [
+    "oss-bug-hunter",
+    "benchmark-optimizer"
+  ]
+}

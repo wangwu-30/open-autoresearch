@@ -1,0 +1,5 @@
+{
+  "infra": "Repository governance, shared kernel, schema, and rendered views.",
+  "mission/oss-bug-hunter": "Automated reproduction, minimal fix drafting, and verification for open-source inference/systems repositories.",
+  "mission/benchmark-optimizer": "Autonomous metric optimization against frozen benchmarks and sealed holdout checks."
+}

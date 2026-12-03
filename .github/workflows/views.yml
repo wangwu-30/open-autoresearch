@@ -1,0 +1,45 @@
+name: render-views
+
+on:
+  push:
+    branches:
+      - main
+      - "streams/*"
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch all stream refs
+        run: git fetch --no-tags origin "+refs/heads/streams/*:refs/remotes/origin/streams/*"
+
+      - name: Render Showcase, Leaderboard, and Dead Ends
+        run: python3 -m core.views render --repo .
+
+      - name: Commit updated views if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add views/SHOWCASE.md views/LEADERBOARD.md views/DEAD_ENDS.md
+          if git diff --cached --quiet; then
+            echo "No view changes."
+          else
+            git commit -m "views: refresh SHOWCASE, LEADERBOARD, and DEAD_ENDS"
+            git push origin HEAD:main
+          fi

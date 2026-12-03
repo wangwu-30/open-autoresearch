@@ -1,0 +1,56 @@
+name: verify
+
+on:
+  push:
+    branches-ignore: [views]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cleanliness & secret scan
+        run: python3 scripts/check_cleanliness.py
+
+      - name: Check append-only & single-writer fact diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_REF: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          PUSH_REF: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            python3 -m core.facts check-diff "$PR_BASE" "$PR_HEAD" --ref "$PR_REF"
+          else
+            python3 -m core.facts check-diff "$PUSH_BEFORE" "$PUSH_AFTER" --ref "$PUSH_REF"
+          fi
+
+      - name: Audit protected evaluator & guardrail changes
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -m core.facts check-protected "$PR_BASE" "$PR_HEAD"
+
+      - name: Unit & E2E tests
+        if: github.event_name == 'pull_request' || github.ref_name == 'main'
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Verify views match committed facts
+        if: github.event_name == 'pull_request' || github.ref_name == 'main'
+        run: python3 -m core.views render --repo . --check

@@ -1,0 +1,22 @@
+{
+  "id": "benchmark-optimizer",
+  "title": "Autonomous Metric & Algorithm Optimizer",
+  "scope": "mission/benchmark-optimizer",
+  "kind": "metric_opt",
+  "evaluator": "evaluators/eval_metric.py",
+  "metric_name": "score_ops_per_sec",
+  "higher_is_better": true,
+  "owner_exclusive_hours": 24,
+  "requires_human_pr_review": false,
+  "default_budget": {
+    "subscription_min_remaining_pct": 10.0,
+    "daily_max_tokens": 300000,
+    "daily_max_usd": 5.0,
+    "run_max_tokens": 80000,
+    "run_max_usd": 2.0,
+    "outer_max_started_trials": 5,
+    "outer_max_consecutive_abnormal": 2,
+    "inner_max_fix_attempts": 2,
+    "stall_max_rounds_without_new_signal": 2
+  }
+}
