@@ -10,13 +10,21 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.contracts import UTC_TS_RE, check_fact_schema
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO_OID = "0" * 40
 FACT_FILE_RE = re.compile(r"^(facts/.+)/(\d{4})/(\d{2})/(\d{2})\.jsonl$")
+STREAM_RACE_MARKERS = (
+    "non-fast-forward",
+    "fetch first",
+    "rejected",
+    "stale info",
+    "cannot lock ref",
+    "failed to lock",
+)
 
 PROTECTED_CONTROL_PLANE_PATTERNS = (
     "missions/*/evaluators/*",
@@ -217,54 +225,16 @@ def check_protected_paths(repo: Path, base: str, head: str) -> List[str]:
     return hits
 
 
-def append_fact_to_stream(
+def _build_stream_commit(
     repo: Path,
-    stream_branch: str,
+    parent_oid: Optional[str],
+    rel_path: str,
     fact: Dict[str, Any],
     *,
-    remote: Optional[str] = None,
-    author_name: str = "open-autoresearch",
-    author_email: str = "worker@open-autoresearch.local",
-) -> Dict[str, Any]:
-    """Atomically append a Fact v2 line to a stream branch using an isolated temp GIT_INDEX_FILE."""
-    repo = Path(repo)
-    errs = check_fact_schema(fact)
-    if errs:
-        raise ValueError("Refusing invalid fact: " + "; ".join(errs))
-
-    actors, scopes = load_registry(repo, "HEAD")
-    actor_name = fact["actor"]
-    actor_cfg = actors.get(actor_name)
-    if not actor_cfg:
-        raise ValueError(f"Actor {actor_name!r} is not registered in definitions/actors.json")
-    if actor_cfg.get("stream") != stream_branch:
-        raise ValueError(f"Actor {actor_name!r} is registered for stream {actor_cfg.get('stream')!r}, not {stream_branch!r}")
-    if fact["kind"] not in actor_cfg.get("kinds", []):
-        raise ValueError(f"Kind {fact['kind']!r} not allowed for {actor_name!r}")
-    if fact["scope"] not in scopes:
-        raise ValueError(f"Scope {fact['scope']!r} is not registered")
-
-    ts_m = UTC_TS_RE.match(fact["timestamp"])
-    if not ts_m:
-        raise ValueError(f"Invalid UTC timestamp: {fact['timestamp']!r}")
-    rel_path = f"{actor_cfg['path']}{ts_m.group(1)}/{ts_m.group(2)}/{ts_m.group(3)}.jsonl"
-
-    ref = f"refs/heads/{stream_branch}"
-    if remote:
-        _git(repo, ["fetch", "--no-tags", remote, f"{ref}:refs/remotes/{remote}/{stream_branch}"], check=False)
-
-    parent_oid: Optional[str] = None
-    for candidate_ref in (ref, f"refs/remotes/{remote}/{stream_branch}" if remote else ""):
-        if not candidate_ref:
-            continue
-        p = _git(repo, ["rev-parse", "--verify", "-q", candidate_ref], check=False)
-        if p.returncode == 0 and p.stdout.decode().strip():
-            parent_oid = p.stdout.decode().strip()
-            break
-
-    old_bytes = b""
-    if parent_oid:
-        old_bytes = _blob(repo, parent_oid, rel_path) or b""
+    author_name: str,
+    author_email: str,
+) -> str:
+    old_bytes = _blob(repo, parent_oid, rel_path) or b"" if parent_oid else b""
     new_line = (json.dumps(fact, ensure_ascii=False) + "\n").encode("utf-8")
     new_bytes = old_bytes + new_line
 
@@ -294,23 +264,100 @@ def append_fact_to_stream(
         if parent_oid:
             ct_args.extend(["-p", parent_oid])
         ct_args.extend(["-m", f"fact: {fact['type']} ({fact['id']})"])
-        commit_oid = _git(repo, ct_args, env=idx_env).stdout.decode().strip()
+        return _git(repo, ct_args, env=idx_env).stdout.decode().strip()
 
-    update_args = ["update-ref", ref, commit_oid]
-    if parent_oid:
-        update_args.append(parent_oid)
-    _git(repo, update_args)
 
-    if remote:
-        _git(repo, ["push", remote, f"{commit_oid}:{ref}"])
+def append_fact_to_stream(
+    repo: Path,
+    stream_branch: str,
+    fact: Dict[str, Any],
+    *,
+    remote: Optional[str] = None,
+    author_name: str = "open-autoresearch",
+    author_email: str = "worker@open-autoresearch.local",
+    max_retries: int = 4,
+    _before_push_hook: Optional[Callable[[], None]] = None,
+) -> Dict[str, Any]:
+    """Atomically append a Fact v2 line to a stream branch using an isolated temp GIT_INDEX_FILE."""
+    if max_retries < 1:
+        raise ValueError("max_retries must be >= 1")
+    repo = Path(repo)
+    errs = check_fact_schema(fact)
+    if errs:
+        raise ValueError("Refusing invalid fact: " + "; ".join(errs))
 
-    return {
-        "fact_id": fact["id"],
-        "stream": stream_branch,
-        "path": rel_path,
-        "commit": commit_oid,
-        "pushed_remote": remote,
-    }
+    actors, scopes = load_registry(repo, "HEAD")
+    actor_name = fact["actor"]
+    actor_cfg = actors.get(actor_name)
+    if not actor_cfg:
+        raise ValueError(f"Actor {actor_name!r} is not registered in definitions/actors.json")
+    if actor_cfg.get("stream") != stream_branch:
+        raise ValueError(f"Actor {actor_name!r} is registered for stream {actor_cfg.get('stream')!r}, not {stream_branch!r}")
+    if fact["kind"] not in actor_cfg.get("kinds", []):
+        raise ValueError(f"Kind {fact['kind']!r} not allowed for {actor_name!r}")
+    if fact["scope"] not in scopes:
+        raise ValueError(f"Scope {fact['scope']!r} is not registered")
+
+    ts_m = UTC_TS_RE.match(fact["timestamp"])
+    if not ts_m:
+        raise ValueError(f"Invalid UTC timestamp: {fact['timestamp']!r}")
+    rel_path = f"{actor_cfg['path']}{ts_m.group(1)}/{ts_m.group(2)}/{ts_m.group(3)}.jsonl"
+
+    ref = f"refs/heads/{stream_branch}"
+    if not remote:
+        p = _git(repo, ["rev-parse", "--verify", "-q", ref], check=False)
+        parent_oid = p.stdout.decode().strip() if p.returncode == 0 and p.stdout.decode().strip() else None
+        commit_oid = _build_stream_commit(
+            repo, parent_oid, rel_path, fact, author_name=author_name, author_email=author_email
+        )
+        update_args = ["update-ref", ref, commit_oid]
+        if parent_oid:
+            update_args.append(parent_oid)
+        _git(repo, update_args)
+        return {
+            "fact_id": fact["id"],
+            "stream": stream_branch,
+            "path": rel_path,
+            "commit": commit_oid,
+            "pushed_remote": None,
+            "attempts": 1,
+        }
+
+    remote_ref = f"refs/remotes/{remote}/{stream_branch}"
+    for attempt in range(1, max_retries + 1):
+        _git(repo, ["fetch", "--no-tags", remote, f"{ref}:{remote_ref}"], check=False)
+        parent_oid = None
+        for candidate_ref in (remote_ref, ref):
+            p = _git(repo, ["rev-parse", "--verify", "-q", candidate_ref], check=False)
+            if p.returncode == 0 and p.stdout.decode().strip():
+                parent_oid = p.stdout.decode().strip()
+                break
+
+        commit_oid = _build_stream_commit(
+            repo, parent_oid, rel_path, fact, author_name=author_name, author_email=author_email
+        )
+        if _before_push_hook is not None and attempt == 1:
+            _before_push_hook()
+
+        push_proc = _git(repo, ["push", remote, f"{commit_oid}:{ref}"], check=False)
+        if push_proc.returncode == 0:
+            _git(repo, ["update-ref", ref, commit_oid])
+            return {
+                "fact_id": fact["id"],
+                "stream": stream_branch,
+                "path": rel_path,
+                "commit": commit_oid,
+                "pushed_remote": remote,
+                "attempts": attempt,
+            }
+
+        stderr_text = push_proc.stderr.decode(errors="replace")
+        stderr_lower = stderr_text.lower()
+        if attempt < max_retries and any(marker in stderr_lower for marker in STREAM_RACE_MARKERS):
+            continue
+        raise RuntimeError(f"git push {ref} failed after {attempt} attempt(s): {stderr_text.strip()}")
+
+    raise RuntimeError(f"git push {ref} exhausted {max_retries} attempt(s)")
 
 
 def main(argv: Optional[List[str]] = None) -> int:

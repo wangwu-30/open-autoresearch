@@ -8,12 +8,12 @@ import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from adapters.cli_adapter import run_adapter
 from core.budget import BudgetGuard, BudgetPolicy, extract_authoritative_usage
 from core.contracts import make_fact, sha256_bytes, utc_now
-from core.facts import append_fact_to_stream
+from core.facts import append_fact_to_stream, load_registry
 from core.lease import acquire_claim, release_claim
 from core.snapshot import read_committed_snapshot
 from core.verify_gate import (
@@ -123,6 +123,19 @@ def _dead_ends_digest(facts: List[Dict[str, Any]], mission_id: str) -> str:
     return "\n".join(lines)
 
 
+def _resolve_actor_and_stream(
+    repo: Path,
+    github_handle: str,
+    actor_name: Optional[str] = None,
+) -> Tuple[str, str]:
+    """Resolve actor name and its registered stream branch from definitions/actors.json."""
+    actors, _scopes = load_registry(repo, "HEAD")
+    resolved_actor = actor_name or f"contributor:{github_handle}"
+    cfg = actors.get(resolved_actor, {})
+    stream_branch = cfg.get("stream") or f"streams/{github_handle}"
+    return resolved_actor, str(stream_branch)
+
+
 def run_once(
     *,
     repo: Path,
@@ -132,6 +145,8 @@ def run_once(
     driver: str,
     vendor: str,
     resolved_model: str,
+    worker_id: Optional[str] = None,
+    actor_name: Optional[str] = None,
     budget_policy: Optional[BudgetPolicy] = None,
     remote: Optional[str] = "origin",
     quota_snapshot: Optional[Dict[str, Any]] = None,
@@ -147,8 +162,8 @@ def run_once(
     mission_pack = load_mission_pack(repo, mission_id)
     mission_cfg = mission_pack["config"]
     policy = budget_policy or BudgetPolicy.from_dict(mission_cfg.get("default_budget"))
-    actor = f"contributor:{github_handle}"
-    stream_branch = f"streams/{github_handle}"
+    actor, stream_branch = _resolve_actor_and_stream(repo, github_handle, actor_name)
+    lease_holder = worker_id or github_handle
     run_id = f"run-{uuid.uuid4().hex[:12]}"
 
     local_root = repo / ".local"
@@ -166,7 +181,7 @@ def run_once(
 
     if remote:
         claim_res = acquire_claim(
-            repo, mission_id, topic_id, github_handle,
+            repo, mission_id, topic_id, lease_holder,
             ttl_seconds=ttl_seconds, remote=remote, run_id=run_id, now=now,
         )
         if not claim_res["acquired"]:
@@ -260,6 +275,7 @@ def run_once(
                         "mission_id": mission_id,
                         "topic_id": topic_id,
                         "owner_github": github_handle,
+                        "worker_id": lease_holder,
                         "hypothesis": str(ares.payload.get("hypothesis") or topic_id),
                         "reason": str(ares.payload.get("reason") or ares.summary),
                         "revisit_conditions": str(ares.payload.get("revisit_conditions") or "New upstream evidence"),
@@ -294,6 +310,7 @@ def run_once(
                         "topic_id": topic_id,
                         "candidate_id": candidate_id,
                         "owner_github": github_handle,
+                        "worker_id": lease_holder,
                         "owner_exclusive_until": excl_until,
                         "artifact_dir": str(artifact_dir),
                         "artifact_sha256": manifest["manifest_sha256"],
@@ -360,6 +377,7 @@ def run_once(
                         "mission_id": mission_id,
                         "topic_id": topic_id,
                         "owner_github": github_handle,
+                        "worker_id": lease_holder,
                         "stop_reason": stop_reason,
                         "tokens_used": total_tokens,
                         "usd_used": round(total_usd, 6),
@@ -388,7 +406,7 @@ def run_once(
             }
     finally:
         if remote:
-            release_claim(repo, mission_id, topic_id, github_handle, outcome=release_outcome, remote=remote, now=now)
+            release_claim(repo, mission_id, topic_id, lease_holder, outcome=release_outcome, remote=remote, now=now)
 
     return final_result
 
@@ -401,6 +419,8 @@ def verify_candidate(
     driver: str,
     verifier_vendor: str,
     verifier_model: str,
+    worker_id: Optional[str] = None,
+    actor_name: Optional[str] = None,
     artifact_dir: Optional[Path] = None,
     remote: Optional[str] = "origin",
     allow_same_actor_cross_vendor: bool = False,
@@ -422,7 +442,8 @@ def verify_candidate(
     author_actor = cand_fact["actor"]
     author_github = cdata["owner_github"]
     author_vendor = cdata["vendor"]
-    verifier_actor = f"contributor:{verifier_github}"
+    verifier_actor, verifier_stream = _resolve_actor_and_stream(repo, verifier_github, actor_name)
+    verifier_worker = worker_id or verifier_github
 
     validate_judge_separation(
         author_actor,
@@ -491,6 +512,7 @@ def verify_candidate(
             "verdict": verdict,
             "author_github": author_github,
             "verifier_github": verifier_github,
+            "worker_id": verifier_worker,
             "author_vendor": author_vendor,
             "verifier_vendor": verifier_vendor,
             "verifier_model": verifier_model,
@@ -500,7 +522,7 @@ def verify_candidate(
             "notes": ares.summary,
         },
     )
-    stream_res = append_fact_to_stream(repo, f"streams/{verifier_github}", v_fact, remote=remote)
+    stream_res = append_fact_to_stream(repo, verifier_stream, v_fact, remote=remote)
     return {
         "status": verdict,
         "candidate_id": candidate_id,
