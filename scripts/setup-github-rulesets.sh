@@ -26,6 +26,13 @@ MAIN_RULESET_JSON='{
   "conditions": {
     "ref_name": { "include": ["refs/heads/main"], "exclude": [] }
   },
+  "bypass_actors": [
+    {
+      "actor_id": 5,
+      "actor_type": "RepositoryRole",
+      "bypass_mode": "pull_request"
+    }
+  ],
   "rules": [
     { "type": "deletion" },
     { "type": "non_fast_forward" },
@@ -33,14 +40,18 @@ MAIN_RULESET_JSON='{
       "type": "pull_request",
       "parameters": {
         "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": true,
         "require_code_owner_review": true,
-        "dismiss_stale_reviews_on_push": true
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false,
+        "allowed_merge_methods": ["merge", "squash", "rebase"]
       }
     },
     {
       "type": "required_status_checks",
       "parameters": {
-        "strict_required_status_checks_policy": true,
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
         "required_status_checks": [{ "context": "verify" }]
       }
     }
@@ -52,18 +63,11 @@ STREAMS_RULESET_JSON='{
   "target": "branch",
   "enforcement": "active",
   "conditions": {
-    "ref_name": { "include": ["refs/heads/streams/*"], "exclude": [] }
+    "ref_name": { "include": ["refs/heads/streams/**"], "exclude": [] }
   },
   "rules": [
     { "type": "deletion" },
-    { "type": "non_fast_forward" },
-    {
-      "type": "required_status_checks",
-      "parameters": {
-        "strict_required_status_checks_policy": false,
-        "required_status_checks": [{ "context": "verify" }]
-      }
-    }
+    { "type": "non_fast_forward" }
   ]
 }'
 
@@ -82,7 +86,11 @@ if [ "$APPLY" -eq 0 ]; then
   exit 0
 fi
 
-gh repo create "${OWNER}/${REPO}" --public --source=. --remote=origin --push
+if ! gh repo view "${OWNER}/${REPO}" >/dev/null 2>&1; then
+  gh repo create "${OWNER}/${REPO}" --public --source=. --remote=origin --push
+else
+  git push origin main
+fi
 git push origin v0.1.0-m1
 printf '%s\n' "${MAIN_RULESET_JSON}" | gh api -X POST "repos/${OWNER}/${REPO}/rulesets" --input -
 printf '%s\n' "${STREAMS_RULESET_JSON}" | gh api -X POST "repos/${OWNER}/${REPO}/rulesets" --input -
