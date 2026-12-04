@@ -53,7 +53,7 @@ class TestE2EMultiFriend(unittest.TestCase):
             root = Path(td)
             bare = root / "origin.git"
             bare.mkdir()
-            _git(bare, "init", "--bare")
+            _git(bare, "init", "--bare", "-b", "main")
 
             seed = root / "seed"
             _git(root, "clone", str(bare), str(seed))
@@ -67,8 +67,8 @@ class TestE2EMultiFriend(unittest.TestCase):
 
             repo_alice = root / "clone_alice"
             repo_bob = root / "clone_bob"
-            _git(root, "clone", str(bare), str(repo_alice))
-            _git(root, "clone", str(bare), str(repo_bob))
+            _git(root, "clone", "-b", "main", str(bare), str(repo_alice))
+            _git(root, "clone", "-b", "main", str(bare), str(repo_bob))
 
             t0 = datetime(2026, 12, 3, 14, 0, 0, tzinfo=timezone.utc)
 
