@@ -26,7 +26,7 @@ class TestLease(unittest.TestCase):
             root = Path(td)
             bare = root / "remote.git"
             bare.mkdir()
-            _git(bare, "init", "--bare")
+            _git(bare, "init", "--bare", "-b", "main")
 
             seed = root / "seed"
             _git(root, "clone", str(bare), str(seed))
@@ -40,8 +40,8 @@ class TestLease(unittest.TestCase):
 
             repo_a = root / "alice"
             repo_b = root / "bob"
-            _git(root, "clone", str(bare), str(repo_a))
-            _git(root, "clone", str(bare), str(repo_b))
+            _git(root, "clone", "-b", "main", str(bare), str(repo_a))
+            _git(root, "clone", "-b", "main", str(bare), str(repo_b))
 
             t0 = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc)
 
