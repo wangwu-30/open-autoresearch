@@ -24,8 +24,8 @@ def _list_refs(repo: Path, pattern: str) -> List[str]:
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
-def collect_committed_facts(repo: Path) -> List[Dict[str, Any]]:
-    """Collect deduplicated Fact v2 records strictly from committed Git blobs on main and streams/*."""
+def collect_committed_state(repo: Path) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Collect deduplicated Fact v2 records and actors registry strictly from committed Git blobs."""
     repo = Path(repo)
     facts_by_id: Dict[str, Dict[str, Any]] = {}
 
@@ -80,7 +80,13 @@ def collect_committed_facts(repo: Path) -> List[Dict[str, Any]]:
 
     all_facts = list(facts_by_id.values())
     all_facts.sort(key=lambda f: (str(f.get("timestamp", "")), str(f.get("id", ""))))
-    return all_facts
+    return all_facts, actors
+
+
+def collect_committed_facts(repo: Path) -> List[Dict[str, Any]]:
+    """Collect deduplicated Fact v2 records strictly from committed Git blobs on main and streams/*."""
+    facts, _actors = collect_committed_state(repo)
+    return facts
 
 
 def _resolve_active_facts(facts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -88,7 +94,7 @@ def _resolve_active_facts(facts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [f for f in facts if f["id"] not in superseded_ids]
 
 
-def render_views(facts: List[Dict[str, Any]]) -> Dict[str, str]:
+def render_views(facts: List[Dict[str, Any]], actors: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
     """Deterministically render SHOWCASE.md, LEADERBOARD.md, and DEAD_ENDS.md from facts."""
     active = _resolve_active_facts(facts)
 
@@ -214,10 +220,18 @@ def render_views(facts: List[Dict[str, Any]]) -> Dict[str, str]:
             stats[verifier]["verifications"] += 1
             _add_tokens(verifier, d.get("tokens_used"))
 
+    def _actor_github(actor: str, data: Dict[str, Any]) -> str:
+        if data.get("owner_github"):
+            return str(data["owner_github"])
+        cfg = (actors or {}).get(actor, {})
+        if cfg.get("github"):
+            return str(cfg["github"])
+        return actor.split(":", 1)[1] if ":" in actor else actor
+
     for f in dead_ends:
         d = f.get("data", {})
         actor = str(f.get("actor", ""))
-        handle = d.get("owner_github") or (actor.split(":", 1)[1] if ":" in actor else actor)
+        handle = _actor_github(actor, d)
         if handle:
             stats[handle]["dead_ends"] += 1
             _add_tokens(handle, d.get("tokens_used"))
@@ -266,7 +280,7 @@ def render_views(facts: List[Dict[str, Any]]) -> Dict[str, str]:
         for f in dead_ends:
             d = f.get("data", {})
             actor = str(f.get("actor", ""))
-            handle = d.get("owner_github") or (actor.split(":", 1)[1] if ":" in actor else actor)
+            handle = _actor_github(actor, d)
             hyp = str(d.get("hypothesis", "")).replace("|", "\\|")
             reason = str(d.get("reason", "")).replace("|", "\\|")
             revisit = str(d.get("revisit_conditions", "")).replace("|", "\\|")
@@ -287,8 +301,8 @@ def render_views(facts: List[Dict[str, Any]]) -> Dict[str, str]:
 def write_or_check_views(repo: Path, *, check: bool = False) -> Tuple[bool, List[str]]:
     """Render views from committed facts and either write views/*.md or verify zero drift."""
     repo = Path(repo)
-    facts = collect_committed_facts(repo)
-    rendered = render_views(facts)
+    facts, actors = collect_committed_state(repo)
+    rendered = render_views(facts, actors=actors)
     views_dir = repo / "views"
     drifted: List[str] = []
 

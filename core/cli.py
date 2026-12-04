@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -36,15 +38,31 @@ def _cmd_init_profile(args: argparse.Namespace) -> int:
     return 0
 
 
+def _default_worker_id(
+    github_handle: str,
+    profile: Dict[str, Any],
+    cli_worker_id: Optional[str] = None,
+) -> str:
+    if cli_worker_id:
+        return cli_worker_id
+    if profile.get("worker_id"):
+        return str(profile["worker_id"])
+    raw_host = socket.gethostname().split(".", 1)[0]
+    safe_host = re.sub(r"[^A-Za-z0-9._-]+", "-", raw_host).strip("-") or "host"
+    return f"{github_handle}@{safe_host}"
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     repo = Path(args.repo)
     profile = _load_profile(repo)
+    gh_handle = profile.get("github_handle")
     checks: Dict[str, Any] = {
         "python": sys.version.split()[0],
         "git": shutil.which("git") is not None,
         "node": shutil.which("node") or shutil.which("/opt/homebrew/bin/node"),
         "profile_exists": (repo / ".local" / "profile.json").exists(),
-        "github_handle": profile.get("github_handle"),
+        "github_handle": gh_handle,
+        "effective_worker_id": _default_worker_id(str(gh_handle), profile) if gh_handle else None,
         "missions": [m["id"] for m in list_committed_missions(repo)],
     }
     git_clean = subprocess.run(
@@ -72,6 +90,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_claim.add_argument("--mission", required=True)
     p_claim.add_argument("--topic", required=True)
     p_claim.add_argument("--holder", default=None)
+    p_claim.add_argument("--worker-id", default=None)
     p_claim.add_argument("--ttl", type=int, default=1800)
     p_claim.add_argument("--remote", default="origin")
 
@@ -84,6 +103,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_rclaim.add_argument("--mission", required=True)
     p_rclaim.add_argument("--topic", required=True)
     p_rclaim.add_argument("--holder", default=None)
+    p_rclaim.add_argument("--worker-id", default=None)
     p_rclaim.add_argument("--outcome", default="completed")
     p_rclaim.add_argument("--remote", default="origin")
 
@@ -94,6 +114,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_run.add_argument("--mission", required=True)
     p_run.add_argument("--topic", required=True)
     p_run.add_argument("--holder", default=None)
+    p_run.add_argument("--worker-id", default=None)
+    p_run.add_argument("--actor", default=None)
     p_run.add_argument("--driver", default=None)
     p_run.add_argument("--vendor", default=None)
     p_run.add_argument("--model", default=None)
@@ -104,6 +126,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ver = sub.add_parser("verify", help="Run cross-vendor independent verification")
     p_ver.add_argument("--candidate-id", required=True)
     p_ver.add_argument("--verifier", default=None)
+    p_ver.add_argument("--worker-id", default=None)
+    p_ver.add_argument("--actor", default=None)
     p_ver.add_argument("--driver", default=None)
     p_ver.add_argument("--vendor", default=None)
     p_ver.add_argument("--model", default=None)
@@ -156,9 +180,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(list_committed_missions(repo), ensure_ascii=False, indent=2))
         return 0
     if args.cmd == "claim":
-        holder = args.holder or profile.get("github_handle")
-        if not holder:
-            parser.error("--holder or .local/profile.json github_handle is required")
+        gh_handle = args.holder or profile.get("github_handle")
+        if not gh_handle and not args.worker_id:
+            parser.error("--holder, --worker-id, or .local/profile.json github_handle is required")
+        holder = args.worker_id or (args.holder if args.holder else _default_worker_id(str(gh_handle), profile))
         res = acquire_claim(repo, args.mission, args.topic, holder, ttl_seconds=args.ttl, remote=args.remote)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["acquired"] else 1
@@ -167,9 +192,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.cmd == "release-claim":
-        holder = args.holder or profile.get("github_handle")
-        if not holder:
-            parser.error("--holder or .local/profile.json github_handle is required")
+        gh_handle = args.holder or profile.get("github_handle")
+        if not gh_handle and not args.worker_id:
+            parser.error("--holder, --worker-id, or .local/profile.json github_handle is required")
+        holder = args.worker_id or (args.holder if args.holder else _default_worker_id(str(gh_handle), profile))
         res = release_claim(repo, args.mission, args.topic, holder, outcome=args.outcome, remote=args.remote)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["released"] else 1
@@ -183,6 +209,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         model = args.model or profile.get("resolved_model")
         if not holder or not model:
             parser.error("--holder and --model (or .local/profile.json) are required")
+        worker_id = _default_worker_id(holder, profile, args.worker_id)
+        actor_name = args.actor or profile.get("actor")
         policy = BudgetPolicy.from_dict(profile.get("budget")) if profile.get("budget") else None
         res = run_once(
             repo=repo,
@@ -192,6 +220,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             driver=driver,
             vendor=vendor,
             resolved_model=model,
+            worker_id=worker_id,
+            actor_name=actor_name,
             budget_policy=policy,
             remote=None if args.no_remote else args.remote,
             ttl_seconds=args.ttl,
@@ -205,6 +235,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         model = args.model or profile.get("resolved_model")
         if not verifier or not model:
             parser.error("--verifier and --model (or .local/profile.json) are required")
+        worker_id = _default_worker_id(verifier, profile, args.worker_id)
+        actor_name = args.actor or profile.get("actor")
         res = verify_candidate(
             repo=repo,
             candidate_id=args.candidate_id,
@@ -212,6 +244,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             driver=driver,
             verifier_vendor=vendor,
             verifier_model=model,
+            worker_id=worker_id,
+            actor_name=actor_name,
             artifact_dir=args.artifact_dir,
             remote=None if args.no_remote else args.remote,
             allow_same_actor_cross_vendor=args.allow_same_actor_cross_vendor,

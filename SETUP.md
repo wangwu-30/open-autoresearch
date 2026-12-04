@@ -37,3 +37,9 @@
    # Review diff line-by-line, open the PR under your own GitHub account, then link it:
    ./bin/autoresearch link-pr --mission oss-bug-hunter --upstream-repo <org/repo> --pr-number <N> --pr-url <url> --pr-title "<title>" --candidate-id <cand-id> --confirm-human-reviewed
    ```
+
+## Multiple Machines Under One GitHub Account
+
+You can run Pull Workers concurrently on multiple machines using the **same** `github_handle`:
+- By default, `worker_id` resolves to `<github_handle>@<hostname>` (override via `"worker_id"` in `.local/profile.json` or `--worker-id`), so two machines will not hijack each other's active `refs/claims/*` leases.
+- Concurrent writes to `streams/<github_handle>` automatically fetch, rebase onto the latest remote tip, and retry up to 4 times. Optionally register per-machine actors (e.g. `contributor:handle-box2`) in `definitions/actors.json` mapped to `"github": "<github_handle>"` to aggregate all machines under one leaderboard entry.

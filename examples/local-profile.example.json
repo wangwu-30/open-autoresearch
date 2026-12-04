@@ -1,5 +1,6 @@
 {
   "github_handle": "your-github-handle",
+  "worker_id": "your-github-handle@machine-1",
   "adapter": "codex",
   "vendor": "openai",
   "resolved_model": "gpt-6-astra",
