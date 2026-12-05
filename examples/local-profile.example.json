@@ -5,6 +5,11 @@
   "vendor": "openai",
   "resolved_model": "gpt-6-astra",
   "roles": {
+    "discover": {
+      "adapter": "claude",
+      "vendor": "zhipu",
+      "resolved_model": "glm-5.3"
+    },
     "explore": {
       "adapter": "codex",
       "vendor": "openai",

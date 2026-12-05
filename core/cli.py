@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from core.budget import BudgetPolicy
 from core.facts import check_diff, validate_files
+from core.graph import GraphController, graph_control, graph_recover, graph_status
 from core.lease import acquire_claim, inspect_claim, list_claims, release_claim
 from core.runner import link_upstream_pr, list_committed_missions, prepare_pr_bundle, run_once, verify_candidate
 from core.views import write_or_check_views
@@ -168,6 +169,28 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_vren = v_sub.add_parser("render")
     p_vren.add_argument("--check", action="store_true")
 
+    p_loop = sub.add_parser("loop", help="Run continuous autonomous research graph until budget or control stop")
+    p_loop.add_argument("--mission", required=True)
+    p_loop.add_argument("--mode", default="auto", choices=("auto", "explore", "verify"))
+    p_loop.add_argument("--max-nodes", type=int, default=20)
+    p_loop.add_argument("--holder", default=None)
+    p_loop.add_argument("--worker-id", default=None)
+    p_loop.add_argument("--actor", default=None)
+    p_loop.add_argument("--remote", default="origin")
+    p_loop.add_argument("--no-remote", action="store_true")
+    p_loop.add_argument("--ttl", type=int, default=1800)
+    p_loop.add_argument("--block-on-human-review", action="store_true")
+    p_loop.add_argument("--allow-same-actor-cross-vendor", action="store_true")
+
+    p_graph = sub.add_parser("graph", help="Inspect or control durable mission research graph")
+    g_sub = p_graph.add_subparsers(dest="graph_cmd", required=True)
+    for g_act in ("status", "pause", "resume", "stop"):
+        p_gact = g_sub.add_parser(g_act)
+        p_gact.add_argument("--mission", required=True)
+    p_grec = g_sub.add_parser("recover", help="Park a waiting_error/waiting_human node and resume discover")
+    p_grec.add_argument("--mission", required=True)
+    p_grec.add_argument("--reason", required=True)
+
     args = parser.parse_args(argv)
     repo = Path(args.repo)
     profile = _load_profile(repo)
@@ -302,6 +325,38 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print("views up to date (3/3 matched)")
                 return 0
             print("rendered views/SHOWCASE.md, views/LEADERBOARD.md, views/DEAD_ENDS.md")
+            return 0
+    if args.cmd == "loop":
+        holder = args.holder or profile.get("github_handle")
+        if not holder:
+            parser.error("--holder or .local/profile.json github_handle is required")
+        worker_id = _default_worker_id(holder, profile, args.worker_id)
+        actor_name = args.actor or profile.get("actor")
+        with GraphController(
+            repo=repo,
+            mission_id=args.mission,
+            github_handle=holder,
+            worker_id=worker_id,
+            actor_name=actor_name,
+            profile=profile,
+            remote=None if args.no_remote else args.remote,
+            mode=args.mode,
+            block_on_human_review=args.block_on_human_review,
+            allow_same_actor_cross_vendor=args.allow_same_actor_cross_vendor,
+            ttl_seconds=args.ttl,
+        ) as ctrl:
+            res = ctrl.run_loop(max_nodes=args.max_nodes)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("status") != "waiting_error" else 1
+    if args.cmd == "graph":
+        if args.graph_cmd == "status":
+            print(json.dumps(graph_status(repo, args.mission), ensure_ascii=False, indent=2))
+            return 0
+        if args.graph_cmd in ("pause", "resume", "stop"):
+            print(json.dumps(graph_control(repo, args.mission, args.graph_cmd), ensure_ascii=False, indent=2))
+            return 0
+        if args.graph_cmd == "recover":
+            print(json.dumps(graph_recover(repo, args.mission, args.reason), ensure_ascii=False, indent=2))
             return 0
     return 2
 

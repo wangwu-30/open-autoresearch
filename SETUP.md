@@ -23,12 +23,23 @@
    ./bin/autoresearch doctor
    python3 scripts/check_cleanliness.py
    ```
-4. Run one bounded exploration tick (no daemon, exits on completion or budget stop):
+4. Start continuous autonomous research (auto-discovers topics, explores, verifies, loops until budget limit):
+   ```bash
+   ./bin/autoresearch loop --mission oss-bug-hunter --max-nodes 20
+   ```
+   Or dedicate idle tokens exclusively to cross-vendor verification of peers' candidates:
+   ```bash
+   ./bin/autoresearch loop --mission oss-bug-hunter --mode verify
+   ```
+   Inspect, pause, resume, or recover the graph at any time:
+   ```bash
+   ./bin/autoresearch graph status --mission oss-bug-hunter
+   ./bin/autoresearch graph pause --mission oss-bug-hunter
+   ./bin/autoresearch graph recover --mission oss-bug-hunter --reason "investigated error"
+   ```
+5. (Optional manual override) Run a single targeted topic or verify one specific candidate:
    ```bash
    ./bin/autoresearch run --mission oss-bug-hunter --topic <topic-slug>
-   ```
-5. To verify another contributor's candidate with a different model vendor:
-   ```bash
    ./bin/autoresearch verify --candidate-id <cand-id> --vendor <other-vendor> --model <resolved-model>
    ```
 6. After verification passes, inspect the bundle and submit your upstream PR manually:
